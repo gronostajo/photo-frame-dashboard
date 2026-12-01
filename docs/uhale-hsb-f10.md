@@ -30,6 +30,12 @@ The [SI006 report](si006-uhale.md) is useful background, but its partition offse
 system-key edits and WebView replacement are not this unit's procedure. Neither
 the Allwinner FEL routes nor the Rockchip loaders apply to this Spreadtrum board.
 
+A July 2026 build of the same device string (`F10_V1.01_20260715_172101`), sold as
+the **Save GB-1000Y**, reports Android model `F10` and does not need the AOA
+route: its PC transfer screen offers an MTP dialog that brings up authenticated
+ADB with a root shell directly. See [save-gb-1000y.md](save-gb-1000y.md), and
+check the model and firmware strings before choosing a route.
+
 ## Before opening the frame's browser
 
 Use a trusted, isolated setup network and keep the frame's separate power adapter
