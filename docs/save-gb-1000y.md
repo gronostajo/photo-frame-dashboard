@@ -1,18 +1,18 @@
 # Save GB-1000Y (Uhale F10, 20260715 build): ADB, fastboot and firmware dump
 
-Record of one **Save GB-1000Y** frame (Android model `F10`, Uhale app) on a Linux host (Ubuntu,
-platform-tools 34.0.5) in November 2026.
+Report on one **Save GB-1000Y** frame (Android model `F10`, Uhale app), tested from a Linux host
+(Ubuntu, platform-tools 34.0.5) in November 2026.
 
-Its device string and platform match the [Uhale HSB / F10](uhale-hsb-f10.md) record, but this
-earlier build reports Android model `F10` and has a much shorter way in: the PC transfer screen
-offers a **Connect as** dialog, and choosing **Media device (MTP)** brings up the ADB
-authorization prompt immediately. ADB also comes up on its own during every boot, before the app
-starts, and fastboot is reachable from that session.
+The device string and platform match the [Uhale HSB / F10](uhale-hsb-f10.md) record, but this build
+reports Android model `F10` and has a much shorter way in: the PC transfer screen offers a
+**Connect as** dialog, and choosing **Media device (MTP)** brings up the ADB authorization prompt
+immediately. ADB also comes up on its own during every boot, before the app starts, and fastboot is
+reachable from that session.
 
-The resulting shell is **uid 0 without running `su`**. A `/system` remount was tested, and all
+The resulting shell is **uid 0 without running `su`**. `/system` is remountable read-write, and all
 partitions except `userdata` and `cache` were dumped and hash-verified.
 
-## Match the unit first
+## Unit identification
 
 | Field | Observed value |
 | --- | --- |
@@ -29,9 +29,9 @@ partitions except `userdata` and `cache` were dumped and hash-verified.
 | WebView APK | `/system/app/webview/webview.apk`, 83,652,745 bytes, MD5 `31e593367c6192ab79749540b33122d7` |
 | Display | `800×1280`, density `160`, panel id `ID9365` |
 | RAM / storage | ~950 MB / 16 GB eMMC (`mmcblk0`, 14.5 GiB) |
-| Before the MTP dialog (Android up) | No USB function: the host does not see the frame at all |
-| Working USB | Host sees `1782:4012`; gadget `1782:4012`, functions `ptp,ffs,gser`, `sys.usb.config=ptp,adb` |
-| Boot-time USB | `1782:4012` + ADB → `1782:4011` (no ADB) → `1782:4002` + ADB, then off once Uhale starts |
+| USB with Android up, before PC transfer | No USB function: the host does not see the frame at all |
+| USB in PC transfer | Host sees `1782:4012`; functions `ptp,ffs,gser`, `sys.usb.config=ptp,adb` |
+| USB during boot | `1782:4012` + ADB → `1782:4011` → `1782:4002` + ADB, then off once Uhale starts |
 | Cable | **USB-A to USB-C works.** USB-C to USB-C shows `Disconnected` on the PC transfer screen |
 
 This is a different build from the [HSB / F10](uhale-hsb-f10.md) unit, which reports Android model
@@ -41,24 +41,23 @@ Check the model string, firmware and USB ID before reusing either procedure.
 ## Ports and cable
 
 The frame has a single **USB-C** socket, a microSD slot, a DC barrel jack, a reset microswitch and
-the power button. There is no USB-A host port and no separate PC-transfer connector. The frame also
-runs from USB power alone; the DC adapter is not required. Holding the reset microswitch cuts power
+the power button. There is no USB-A host port and no separate PC-transfer connector. The frame runs
+from USB power alone; the DC adapter is not required. Holding the reset microswitch cuts power
 rather than producing a key event, so it is not a recovery key.
 
-Use the **USB-A to USB-C** data cable. On the PC-transfer screen, a USB-C to USB-C cable stayed
-`Disconnected`, which matches the cable note on nearly every USB-C frame in the
-[device index](devices.md). With Android already up, the cable alone is not enough: the frame
-exposes no USB interface until the MTP choice below is confirmed, so two earlier plug-in attempts on
-the running frame produced nothing in `lsusb`. The boot sequence is different and exposes USB by
-itself; see [Recovery and reflash routes](#recovery-and-reflash-routes).
+Use a **USB-A to USB-C** data cable. A USB-C to USB-C cable stayed `Disconnected` on the PC transfer
+screen, which matches the cable note on nearly every USB-C frame in the
+[device index](devices.md). With Android up, the cable alone is not enough: the frame exposes no USB
+interface until the MTP choice below is confirmed. The boot sequence is different and exposes USB by
+itself; see [USB during boot](#during-boot).
 
-## Entry route
+## Getting ADB
 
-1. Power the frame from its DC adapter.
+1. Power the frame (DC adapter or USB).
 2. On the frame, tap the **cog icon → Manage photos** in the sidebar → **PC transfer**.
 3. Connect the USB-A to USB-C data cable between the frame and a USB-A port on the host.
 4. In the **Connect as** dialog, select **Media device (MTP)**. Ticking **Remember** keeps that
-   choice across a power cycle; see [After a reboot](#after-a-reboot).
+   choice across a power cycle; see [USB during boot](#during-boot).
 5. The host shows the RSA debugging prompt immediately. Accept it, then check `adb devices`.
 
 After acceptance:
@@ -68,18 +67,19 @@ adb shell id
 # uid=0(root) gid=0(root) … context=u:r:su:s0
 ```
 
-Observations about this step:
+What comes up:
 
 - The option is labelled **Media device (MTP)**, but on this route the gadget is **PTP**.
   `sys.usb.config` reads `ptp,adb`, `functions` reads `ptp,ffs,gser`, and the host enumerates
   interface 0 as class 6, subclass 1, protocol 1 (Still Image Capture, PTP), then mounts it through
   gphoto2 as a camera. The **MTP** label is wrong for the PC transfer route.
-- `ro.adb.secure` is `1` and the host key was written to `/data/misc/adb/adb_keys`. Trust survived a
-  power cycle: see [After a reboot](#after-a-reboot).
+- `ro.adb.secure` is `1` and the host key is written to `/data/misc/adb/adb_keys`. Trust survives a
+  power cycle.
 - `adb shell` is already root; `su` is not needed for the first shell. A Chainfire SuperSU
-  `daemonsu` binary and its init service are also present (see below).
+  `daemonsu` binary and its init service are also present (see
+  [The shipped root is unmanaged](#the-shipped-root-is-unmanaged)).
 
-Before ADB is up, check the link from the two ends you can still see:
+### If ADB does not appear
 
 - **On the frame:** the PC transfer screen should stop showing `Disconnected`.
 - **On the host:** `lsusb` should list `1782:4012`, and `adb devices` should show the unit as
@@ -90,77 +90,75 @@ Before ADB is up, check the link from the two ends you can still see:
 - **If it shows `unauthorized`**, accept the RSA prompt on the frame. `adb shell` will not work
   until that has been done.
 
-Once `adb devices` reports `device`, `getprop` can record the gadget state. This is a record, not a
-diagnostic: it is only readable through the working connection, and it is useful here because of
-the MTP/PTP label mismatch noted above.
+Once `adb devices` reports `device`, `getprop` records the gadget state:
 
 ```sh
 adb shell getprop sys.usb.config      # ptp,adb on this unit
 ```
 
-### After a reboot
+## USB behaviour
 
-A power cycle runs through three USB identities before Android settles:
+### During boot
 
-| Time from power-on | USB ID | ADB |
+Every power cycle exposes three USB identities before Android settles:
+
+| Phase | USB ID | ADB |
 | --- | --- | --- |
-| ~10–25 s | `1782:4012` | yes, root |
-| ~25–40 s | `1782:4011` | no |
-| ~42 s | `1782:4002` (`mtp,adb`) | yes |
-| once Uhale starts | none | none |
+| Early boot | `1782:4012` | yes, root |
+| Later boot | `1782:4011` | no |
+| Android up | `1782:4002` (`mtp,adb`) | yes |
+| Uhale running | none | none |
 
-Measured with a 1 s `lsusb` watcher: `4012` for about 13 s, `4011` for about 12 s, `4002` from about
-42 s uptime. The first session is gone by the time the app is up; an earlier check that saw nothing
-at all was taken after that window. Restarting Uhale reproduces the teardown: `PreBootResultActivity`
-at 20:08:43, USB gone at 20:08:54. So the frame does not need PC transfer for its first ADB
-session, but the app turns USB off when it starts.
+The `4012` session lasts about 13 s and `4011` about 12 s, followed by `4002` from about 42 s
+uptime; a 1 s `lsusb` poll was used to time them. The first session comes from the boot ramdisk and
+is gone by the time the app is up. Uhale turns USB off when it starts, and restarting the app
+reproduces the teardown.
 
-Opening **cog → Manage photos → PC transfer** remains the reliable route at any time: it brings up
-`1782:4012`, `ptp,adb`, and no new RSA prompt (the key in `/data/misc/adb/adb_keys` survives
-reboots). The **Connect as** dialog came up with **Media device (MTP)** already selected because
-**Remember** had been ticked; with **Remember** unticked the mode choice has to be made again
-(untested). Both `sys.usb.config` and `persist.sys.usb.config` read `ptp,adb`; the boot sequence
-applies that value briefly, but once Android is up the transfer screen is what sets it.
+The **PC transfer** screen is the reliable switch at any time: it brings up `1782:4012` with
+`ptp,adb` and no new RSA prompt, because the key in `/data/misc/adb/adb_keys` survives reboots. If
+**Remember** was ticked, the **Connect as** dialog opens with **Media device (MTP)** already
+selected; with **Remember** unticked the mode has to be chosen again (untested). Both
+`sys.usb.config` and `persist.sys.usb.config` read `ptp,adb`; the boot sequence applies that value
+briefly, but once Android is up the transfer screen is what sets it.
 
-Leaving the screen sets `sys.usb.config=none`; with the cable still connected and the frame still
+Leaving the screen sets `sys.usb.config=none`. With the cable still connected and the frame still
 answering on 17802/tcp, `lsusb` showed no `1782:4012` and `adb devices` was empty. The screen warns
 before disconnecting when files were modified.
 
-### Waking the screen
+### Screen wake
 
-A screen-off/on cycle with the cable connected can bring USB back without PC transfer. One observed
-sequence, local times in one session:
+A screen-off/on cycle with the cable connected can also bring USB back, without PC transfer:
 
 ```
-20:01:42 UsbDeviceManager: setCurrentFunctions(none)
-20:01:53 action = android.intent.action.SCREEN_OFF
-20:02:00 action = android.intent.action.USER_PRESENT
-20:02:00 UsbDeviceManager: setCurrentFunctions(mtp)      → mtp,adb
-20:02:01 START com.android.settings/com.sprd.settings.SprdUsbSettings
+UsbDeviceManager: setCurrentFunctions(none)
+action = android.intent.action.SCREEN_OFF
+action = android.intent.action.USER_PRESENT
+UsbDeviceManager: setCurrentFunctions(mtp)      → mtp,adb
+START com.android.settings/com.sprd.settings.SprdUsbSettings
 ```
 
 This is system software (`UsbDeviceManager` and the Settings USB dialog), not Uhale, and it yields
 real MTP (`1782:4002`, mounted as a media device) rather than PTP. It is opportunistic, not
-reliable: it worked when the framework itself had disabled USB. After USB was disabled without a
-`UsbDeviceManager` call (20:08:54, while Uhale was restarting), a later `USER_PRESENT` at 20:17:32
-was logged but no functions were re-applied, and ADB stayed down until PC transfer was opened.
+reliable: it works when the framework itself disabled USB, but not when Uhale disabled it without a
+`UsbDeviceManager` call. In the latter case a later `USER_PRESENT` re-applies nothing and ADB stays
+down until PC transfer is opened.
 
-### If the Uhale app breaks
+## Access without the app
 
-The screen is only a switch. `init.sc8830.usb.rc` in the boot ramdisk does the work through property
-triggers: `sys.usb.config=ptp,adb` writes the gadget functions, enables the controller and runs
-`start adbd`; `sys.usb.config=none` runs `stop adbd` and disables the controller. Uhale sets them
-from the transfer screen, the framework also sets them on wake, and leaving PC transfer sets
-`none`.
+The PC transfer screen is only a switch. `init.sc8830.usb.rc` in the boot ramdisk does the work
+through property triggers: `sys.usb.config=ptp,adb` writes the gadget functions, enables the
+controller and runs `start adbd`; `sys.usb.config=none` runs `stop adbd` and disables the controller.
+Uhale sets them from the transfer screen, the framework also sets them on wake, and leaving PC
+transfer sets `none`.
 
-Given any shell the way back is one command:
+Given any shell, the way back is one command:
 
 ```sh
 setprop sys.usb.config ptp,adb
 ```
 
-Without Uhale, the boot ramdisk still provides the first session: `1782:4012` with root ADB appears
-during every boot before the app starts (see [After a reboot](#after-a-reboot)). From that window:
+Without Uhale, the boot ramdisk still provides the early session: `1782:4012` with root ADB appears
+during every boot before the app starts (see [USB during boot](#during-boot)). From that window:
 
 ```sh
 adb wait-for-device shell 'reboot bootloader'
@@ -181,7 +179,7 @@ Two optional hedges:
 
 Recovery has its own adbd but is not usable as-is; see [Recovery](#recovery).
 
-### Putting photos on the frame
+## Photos over USB
 
 The PC transfer screen states the workflow itself:
 
@@ -191,16 +189,16 @@ The PC transfer screen states the workflow itself:
 > 4. Eject the photo frame safely after the transfer is complete.
 
 That works even though the mode is PTP, not MTP. With the camera mount from gphoto2, copying a PNG
-into `DCIM` made the **Photo** count on the frame go from `0` to `1 (106.07KB)` within a second or
-two, and deleting the same file returned it to `0`. Upload and delete both work over this mount;
-the frame is watching `DCIM` rather than being pushed to.
+into `DCIM` made the frame's **Photo** count go from `0` to `1 (106.07KB)`, and deleting the same
+file returned it to `0`. Upload and delete both work over this mount; the frame watches `DCIM`
+rather than being pushed to.
 
 - The screen groups what it sees into **Photo**, **Video** and **Unsupported files**. Only a PNG was
   tested; the video and unsupported buckets were not.
 - Because `adb shell` is root, `adb push photo.jpg /sdcard/DCIM/` is an equivalent route that skips
   the camera mount entirely. Both end up in the same watched folder.
-- The frame is `F10` on the host (`gphoto2://…Spreadtrum…`), not a removable disk, so a file manager
-  that cannot handle PTP cameras will not show it.
+- The frame appears as `F10` on the host (`gphoto2://…Spreadtrum…`), not as a removable disk, so a
+  file manager that cannot handle PTP cameras will not show it.
 
 ## Recovery and reflash routes
 
@@ -212,16 +210,16 @@ boot → 1782:4012 (root adb, ~13 s) → adb reboot bootloader → 18d1:0fff fas
 
 Run `adb wait-for-device shell 'reboot bootloader'` while the frame boots, or `adb reboot
 bootloader` from an established session; `fastboot devices` then lists it as `fastboot Data`. The
-early session was confirmed to answer `adb reboot recovery` on this unit.
+early session also answers `adb reboot recovery` on this unit.
 
 ### Fastboot
 
 - USB ID is `18d1:0fff`, product string `fastboot Gadget`, at high speed.
 - `fastboot getvar all`, `product`, `serialno`, `unlocked` and `partition-size:*` all return empty.
   The bootloader does not publish variables.
-- `fastboot flash misc p22-misc.img` returned `Sending ... OKAY` and `Writing ... OKAY`. That image
-  was the partition's own zeroed dump, so nothing changed; the point is that writes are accepted
-  without an unlock step.
+- Writes are accepted without an unlock step: `fastboot flash misc p22-misc.img` returned
+  `Sending ... OKAY` and `Writing ... OKAY`. That image was the partition's own zeroed dump, so the
+  test changed nothing.
 - `fastboot reboot recovery` prints "Rebooting into recovery" but performs a normal reboot. It is
   not a recovery trigger.
 - Full-partition flashing (`boot`, `system`, `recovery`) was not attempted. With no size query,
@@ -256,15 +254,15 @@ bcdDevice 24.27, iManufacturer "spreadtrum with dwc_otg"
 iProduct "Gadget Serial", iConfiguration "Generic Serial config"
 ```
 
-`boot1` contains `adl_cmd_handler`, `autoloader_mode`, `dl_cmd_handler`, `start register adl cmd`
-and `two roles:dloader and cboot`, so this is **LK's autoloader/dloader**, not the SoC BootROM. The
-0x7E stall below matches the ADL path, not the BSL protocol `spd_dump` implements:
+This is **LK's autoloader/dloader**, not the SoC BootROM: `boot1` contains `adl_cmd_handler`,
+`autoloader_mode`, `dl_cmd_handler`, `start register adl cmd` and `two roles:dloader and cboot`. It
+speaks ADL, not the BSL protocol `spd_dump` implements:
 
 - vendor control request `0x21/0x22/0x601` returns success and enables the bulk endpoints;
 - a 32-byte `0x7E` burst is accepted but the IN endpoint stalls (`LIBUSB_ERROR_IO`);
 - sending without the control request times out; `0xAE ×4` gets no reply.
 
-With the <1 s window, no PAC/FDL files and no ADL client on the host, this is a dead end.
+With the sub-second window, no PAC/FDL files and no ADL client on the host, this is a dead end.
 ResearchDownload or an ADL implementation would be needed; `spd_dump` cannot drive it.
 
 ### Flashing safety
@@ -299,21 +297,21 @@ ResearchDownload or an ADL implementation would be needed; `spd_dump` cannot dri
 
 ### The shipped root is unmanaged
 
-The binaries are in the stock read-only `/system` image (mtimes 2026-07-13 for `su` and 2026-06-30
-for `daemonsu`, both before the 2026-07-15 build date), and nothing was written to them in this
-session. They are not a matched upstream set, though: `su` is Koush Superuser v16 while `daemonsu`
-is a Chainfire SuperSU binary, and none of the matching manager apps is installed. There is no
+The binaries are unmodified stock files: the read-only `/system` image gives `su` an mtime of
+2026-07-13 and `daemonsu` 2026-06-30, both before the 2026-07-15 build date. They are not a matched
+upstream set, though: `su` is Koush Superuser v16 while `daemonsu` is a
+Chainfire SuperSU binary, and none of the matching manager apps is installed. There is no
 `/system/etc/superuser` file, no `/data/data/com.koushikdutta.superuser/databases/su.sqlite`, and no
 `eu.chainfire.supersu` data directory.
 
-The practical effect was measured, not assumed. From a normal app identity:
+From a normal app identity:
 
 ```sh
 runcon u:r:untrusted_app:s0 busybox setuidgid 10000 /system/xbin/su -c id
 # uid=0(root) gid=0(root) … context=u:r:install_recovery:s0
 ```
 
-The request was granted immediately, with no prompt. A real app would not have `runcon`, but the
+The request is granted immediately, with no prompt. A real app would not have `runcon`, but the
 `su` binary only needs its caller's UID; the command above reproduces a `u:r:untrusted_app:s0`
 process at UID 10000. SELinux is permissive on this build, so there is no second gate. **Treat any
 installed app on this frame as able to become root.**
@@ -371,9 +369,9 @@ SHA-256 against a fresh on-device `busybox sha256sum` of the same device.
 **`/system` is not stable while `daemonsu` is running.** `daemonsu:mount:master` remounts it
 several times a minute (`EXT4-fs (mmcblk0p17): re-mounted`), and consecutive reads of the block
 device returned a different hash every time. Stopping the init service and killing the
-`daemonsu:mount:master` and `daemonsu:master` processes made the partition static; `start daemonsu`
-brought them back. `prodnv` is similar: it changed twice in one session before settling, so verify
-any copy against a second read instead of trusting the first.
+`daemonsu:mount:master` and `daemonsu:master` processes makes the partition static; `start
+daemonsu` brings them back. `prodnv` is also written during normal operation, so verify any copy
+against a second read instead of trusting the first.
 
 The dump taken from this unit is local only: `userdata` and `cache` were left out (private data and
 non-ROM), and `rom/` is excluded through `.git/info/exclude` rather than `.gitignore`, so the rule
@@ -381,8 +379,9 @@ stays local to one clone.
 
 ## Things to know before relying on it
 
-- **Any app can become root without a prompt** on this build; see [above](#the-shipped-root-is-unmanaged).
-  There is no Superuser or SuperSU manager to approve or deny requests.
+- **Any app can become root without a prompt** on this build; see
+  [above](#the-shipped-root-is-unmanaged). There is no Superuser or SuperSU manager to approve or
+  deny requests.
 - **Uhale owns the USB switch once Android is up.** It turns USB off when it starts and when PC
   transfer is left, so a crash loop can keep knocking ADB down. The boot ramdisk still exposes root
   ADB at `1782:4012` for about 13 s each boot, before the app; that is the independent way in. See
@@ -402,7 +401,7 @@ stays local to one clone.
   `ro.config.low_ram=true`.
 - Factory and test packages are still installed: `com.sprd.validationtools`,
   `com.sprd.aganisttest`, `com.DeviceTest`, `com.spreadst.validdate`, `se.nena.nenamark2`.
-- A log-in shell on the LAN is not enabled by this route: TCP 5555 was closed before and after.
+- A log-in shell on the LAN is not enabled by this route: TCP 5555 remained closed.
 
 ## Not done
 
