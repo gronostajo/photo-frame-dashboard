@@ -1,4 +1,4 @@
-# Save GB-1000Y (Uhale F10, 20260715 build): ADB, fastboot and firmware dump
+# Save GB-1000Y (Uhale F10, 20260715 build): ADB, fastboot and partition access
 
 Report on one **Save GB-1000Y** frame (Android model `F10`, Uhale app), tested from a Linux host
 (Ubuntu, platform-tools 34.0.5) in November 2026.
@@ -9,8 +9,9 @@ reports Android model `F10` and has a much shorter way in: the PC transfer scree
 immediately. ADB also comes up on its own during every boot, before the app starts, and fastboot is
 reachable from that session.
 
-The resulting shell is **uid 0 without running `su`**. `/system` is remountable read-write, and all
-partitions except `userdata` and `cache` were dumped and hash-verified.
+The resulting shell is **uid 0 without running `su`**. `/system` is remountable read-write, and
+partition images can be read over ADB and hash-verified; see
+[Imaging the partitions](#imaging-the-partitions).
 
 ## Unit identification
 
@@ -127,7 +128,8 @@ before disconnecting when files were modified.
 
 ### Screen wake
 
-A screen-off/on cycle with the cable connected can also bring USB back, without PC transfer:
+On a freshly booted device, before the Uhale PC transfer connection has been triggered, a
+screen-off/on cycle with the cable connected brings USB back:
 
 ```
 UsbDeviceManager: setCurrentFunctions(none)
@@ -139,9 +141,10 @@ START com.android.settings/com.sprd.settings.SprdUsbSettings
 
 This is system software (`UsbDeviceManager` and the Settings USB dialog), not Uhale, and it yields
 real MTP (`1782:4002`, mounted as a media device) rather than PTP. It is opportunistic, not
-reliable: it works when the framework itself disabled USB, but not when Uhale disabled it without a
-`UsbDeviceManager` call. In the latter case a later `USER_PRESENT` re-applies nothing and ADB stays
-down until PC transfer is opened.
+reliable: it works only while the framework itself is what disabled USB on screen-off. Once the
+Uhale PC transfer connection has been used, the app owns the USB switch; a later `USER_PRESENT`
+re-applies nothing and ADB stays down until PC transfer is opened again. Treat screen wake as a
+convenience for the window after boot, not as a general way to get USB back.
 
 ## Access without the app
 
@@ -164,15 +167,15 @@ during every boot before the app starts (see [USB during boot](#during-boot)). F
 adb wait-for-device shell 'reboot bootloader'
 ```
 
-lands in `18d1:0fff` fastboot, which can flash the partitions from the dump. That is the
+lands in `18d1:0fff` fastboot, which can flash partition images. That is the
 app-independent route; it comes from the boot ramdisk, not `/system` or Uhale.
 
 Two optional hedges:
 
 - **Boot hook.** `/system/bin/install-recovery.sh` runs as root at boot (init service
   `flash_recovery`, `oneshot`) to start `daemonsu`; a `setprop sys.usb.config ptp,adb` line there
-  would enable USB at boot without the app. Not done: it writes `/system`, and the app's normal
-  startup may turn USB off again later.
+  enables USB at boot without the app. It writes `/system`, and the app's normal startup may turn
+  USB off again later.
 - **Network ADB.** `adbd` knows `service.adb.tcp.port` and `persist.adb.tcp.port`, but it is only
   started by the USB trigger and `sys.usb.config=none` stops it, so a port setting alone does not
   survive a boot.
@@ -217,9 +220,8 @@ early session also answers `adb reboot recovery` on this unit.
 - USB ID is `18d1:0fff`, product string `fastboot Gadget`, at high speed.
 - `fastboot getvar all`, `product`, `serialno`, `unlocked` and `partition-size:*` all return empty.
   The bootloader does not publish variables.
-- Writes are accepted without an unlock step: `fastboot flash misc p22-misc.img` returned
-  `Sending ... OKAY` and `Writing ... OKAY`. That image was the partition's own zeroed dump, so the
-  test changed nothing.
+- Writes are accepted without an unlock step: flashing `misc` with an image of its own unchanged
+  contents returned `Sending ... OKAY` and `Writing ... OKAY`. The test changed nothing.
 - `fastboot reboot recovery` prints "Rebooting into recovery" but performs a normal reboot. It is
   not a recovery trigger.
 - Full-partition flashing (`boot`, `system`, `recovery`) was not attempted. With no size query,
@@ -240,12 +242,13 @@ early session also answers `adb reboot recovery` on this unit.
   menu cannot be navigated.
 - It is therefore not an entry route by itself. It becomes usable by rebuilding the recovery
   ramdisk with the host public key as `/adb_keys` (or `ro.adb.secure=0`) and writing it to
-  `mmcblk0p21`, either with `fastboot flash recovery` or `dd`. Not done.
+  `mmcblk0p21`, either with `fastboot flash recovery` or `dd`.
 
 ### Download mode (`1782:4d00`)
 
-Holding **power** while plugging USB makes `1782:4d00` appear for **under a second**; holding the
-button does not extend it. Descriptors:
+Unplug the DC jack first: the frame must be powered over USB for this to work. With USB as the only
+power source, hold **power** while plugging the cable; `1782:4d00` appears for **under a second**,
+and holding the button does not extend it. Descriptors:
 
 ```
 bDeviceClass 255, bInterfaceClass 255
@@ -254,9 +257,9 @@ bcdDevice 24.27, iManufacturer "spreadtrum with dwc_otg"
 iProduct "Gadget Serial", iConfiguration "Generic Serial config"
 ```
 
-This is **LK's autoloader/dloader**, not the SoC BootROM: `boot1` contains `adl_cmd_handler`,
-`autoloader_mode`, `dl_cmd_handler`, `start register adl cmd` and `two roles:dloader and cboot`. It
-speaks ADL, not the BSL protocol `spd_dump` implements:
+This is **LK's autoloader/dloader**, not the SoC BootROM: `boot1` contains the strings
+`adl_cmd_handler`, `autoloader_mode`, `dl_cmd_handler`, `start register adl cmd` and
+`two roles:dloader and cboot`. It speaks ADL, not the BSL protocol `spd_dump` implements:
 
 - vendor control request `0x21/0x22/0x601` returns success and enables the bulk endpoints;
 - a 32-byte `0x7E` burst is accepted but the IN endpoint stalls (`LIBUSB_ERROR_IO`);
@@ -269,15 +272,16 @@ ResearchDownload or an ADL implementation would be needed; `spd_dump` cannot dri
 
 - **No dm-verity and no verified boot.** `/system` is in fstab as `ext4 ro,barrier=1 wait` (no
   `verify`), the kernel cmdline is only `console=ttyS1,115200n8`, the ramdisks carry no verity
-  properties, and the 46 MB after the ext4 filesystem in `p17-system.img` is almost entirely zero
+  properties, and the 46 MB after the ext4 filesystem in the `system` image is almost entirely zero
   (about 20 KB nonzero) with no hash tree or verity footer. Fastboot accepted a write with no
   unlock.
-- The local dump holds byte-verified `boot`, `system`, `recovery` and `misc` images to restore.
+- Take your own verified images of `boot`, `system`, `recovery` and `misc` before writing anything;
+  see [Imaging the partitions](#imaging-the-partitions).
 - **Adups FOTA can overwrite `/system`** (and probably `recovery`), so an update can undo changes.
 - No large write was attempted. If flashing `system` or another long partition, prefer the DC
   adapter or a powered hub rather than bus power alone.
 - Do not write `misc` blindly: it carries the bootloader message, including `boot-recovery`.
-- `userdata` is not in the dump; wiping or restoring it is separate.
+- `userdata` holds private data rather than ROM; wiping or restoring it is separate.
 
 ## What the shell gives you
 
@@ -360,7 +364,7 @@ hashes above identify this build only.
 A partition can be read straight to the host:
 
 ```sh
-adb exec-out 'cat /dev/block/platform/sdio_emmc/by-name/system' > p17-system.img
+adb exec-out 'cat /dev/block/platform/sdio_emmc/by-name/system' > system.img
 ```
 
 Check the byte count against `#blocks * 1024` in `/proc/partitions`, then check the image's
@@ -373,9 +377,8 @@ device returned a different hash every time. Stopping the init service and killi
 daemonsu` brings them back. `prodnv` is also written during normal operation, so verify any copy
 against a second read instead of trusting the first.
 
-The dump taken from this unit is local only: `userdata` and `cache` were left out (private data and
-non-ROM), and `rom/` is excluded through `.git/info/exclude` rather than `.gitignore`, so the rule
-stays local to one clone.
+Leave `userdata` and `cache` out of any distributed image: they hold private data and non-ROM
+content.
 
 ## Things to know before relying on it
 
@@ -405,10 +408,8 @@ stays local to one clone.
 
 ## Not done
 
-- No partition contents were changed: `fastboot flash misc` wrote the partition's own zeroed dump
-  back as a write test. The local dump (everything except `userdata` and `cache`) is described under
-  [Imaging the partitions](#imaging-the-partitions); this is still an access record, not a recovery
-  or flashing procedure.
+- No partition contents were changed: `fastboot flash misc` wrote back an image of the unchanged
+  partition as a write test. This is an access record, not a recovery or flashing procedure.
 - Fastboot writing was proven only with `misc`; `boot`, `system` and `recovery` were not flashed.
   Recovery adbd was not authorized and no recovery image was rebuilt. The boot hook in
   `install-recovery.sh` was not installed.
